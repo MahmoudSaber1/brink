@@ -267,7 +267,10 @@ pub enum Hook {
     Key(u16),
     LeftDown(CGPoint),
     LeftUp,
+    /// Command, Command, Option was tapped.
+    Toggle,
 }
+static SEQUENCE: Mutex<crate::toggle::Sequence> = Mutex::new(crate::toggle::Sequence::new());
 static HOOK: std::sync::OnceLock<Box<dyn Fn(Hook) -> bool + Send + Sync>> = std::sync::OnceLock::new();
 /// Keys whose key-down Haffa swallowed; their key-up goes too.
 static SWALLOWED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
@@ -297,7 +300,28 @@ extern "C" fn tap_callback(_proxy: CGEventTapProxy, ty: u32, event: CGEventRef, 
                 event
             }
         }
+        kCGEventFlagsChanged => {
+            use crate::toggle::Held;
+            let flags = unsafe { CGEventGetFlags(event) };
+            let all = kCGEventFlagMaskCommand
+                | kCGEventFlagMaskAlternate
+                | kCGEventFlagMaskControl
+                | kCGEventFlagMaskShift
+                | kCGEventFlagMaskSecondaryFn;
+            let held = match flags & all {
+                0 => Held::None,
+                kCGEventFlagMaskCommand => Held::Command,
+                kCGEventFlagMaskAlternate => Held::Option,
+                _ => Held::Other,
+            };
+            let done = SEQUENCE.lock().change(held, now_ms());
+            if done {
+                hook(Hook::Toggle);
+            }
+            event
+        }
         kCGEventLeftMouseDown | kCGEventRightMouseDown => {
+            SEQUENCE.lock().reset();
             if now_ms() < SUPPRESS_UNTIL_MS.load(Ordering::Relaxed) {
                 DROPPED_DOWN.store(true, Ordering::Relaxed);
                 std::ptr::null_mut()
@@ -320,6 +344,7 @@ extern "C" fn tap_callback(_proxy: CGEventTapProxy, ty: u32, event: CGEventRef, 
             }
         }
         kCGEventKeyDown | kCGEventKeyUp => unsafe {
+            SEQUENCE.lock().reset();
             let code = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
             if ty == kCGEventKeyUp {
                 let mut sw = SWALLOWED.lock();
@@ -386,6 +411,7 @@ pub fn install_event_tap() -> bool {
                 kCGEventLeftMouseDragged,
                 kCGEventKeyDown,
                 kCGEventKeyUp,
+                kCGEventFlagsChanged,
             ]
             .iter()
             .chain(SCROLL_AND_GESTURES.iter())

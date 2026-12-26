@@ -949,6 +949,17 @@ pub fn on_event(shared: &Arc<Shared>, h: Hook) -> bool {
             }
             false
         }
+        Hook::Toggle => {
+            let shared = shared.clone();
+            queue(move || {
+                let on = crate::update(&shared, |s| {
+                    s.enabled = !s.enabled;
+                    s.enabled
+                });
+                log::info!("haffa: gestures {}", if on { "on" } else { "off" });
+            });
+            false
+        }
         Hook::LeftUp => {
             LEFT_DOWN.store(false, Ordering::Relaxed);
             false
