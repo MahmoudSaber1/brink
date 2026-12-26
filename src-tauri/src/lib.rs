@@ -6,6 +6,7 @@ mod lang;
 mod mac;
 mod profiles;
 mod settings;
+mod toggle;
 mod watchdog;
 mod windows;
 
